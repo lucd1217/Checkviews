@@ -269,7 +269,7 @@ def pick_channels(data, resolve_new):
     ttk.Separator(frame).grid(row=4, column=0, columnspan=2, sticky="ew", pady=14)
 
     # --- add a new account ---
-    ttk.Label(frame, text="➕  Add a new account",
+    ttk.Label(frame, text="Add a new account",
               font=("Helvetica", 12, "bold")).grid(row=5, column=0, columnspan=2, sticky="w")
     add_frame = ttk.Frame(frame)
     add_frame.grid(row=6, column=0, columnspan=2, sticky="w", pady=(6, 0))

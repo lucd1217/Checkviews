@@ -156,7 +156,7 @@ def make_fetch(channel, base_dir):
         report("Checking browser cookies", None, None)
         browser = pick_cookie_browser(flat[0]["id"], base_dir)
         if browser:
-            print(f"🍪 Using your {browser} cookies for YouTube lookups.")
+            print(f"Using your {browser} cookies for YouTube lookups.")
         else:
             print("No usable browser cookies; using plain lookups (slower, easier to rate-limit).")
 
@@ -227,7 +227,7 @@ def make_fetch(channel, base_dir):
                 raw.append({"id": f["id"], "title": f.get("title", ""), "lookup_failed": True})
 
         if failed:
-            print(f"⚠️  {len(failed)} video(s) didn't come up and will be marked MISSING this run.")
+            print(f"WARNING: {len(failed)} video(s) didn't come up and will be marked MISSING this run.")
         return videos
 
     return fetch

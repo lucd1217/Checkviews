@@ -98,7 +98,7 @@ def load_json(path, default):
         try:
             return json.loads(path.read_text())
         except json.JSONDecodeError:
-            print(f"⚠️  {path} is corrupt; ignoring it.")
+            print(f"WARNING: {path} is corrupt; ignoring it.")
     return default
 
 
@@ -258,7 +258,7 @@ def run_platform(label, base_dir, fetch_fn, legacy_precise, csv_name):
         check_fetch(fetched, state)
     except Exception as e:  # noqa: BLE001 - any failure must leave data untouched
         write_meta(base_dir, ok=False, error=str(e))
-        print(f"❌ {label} fetch failed: {e}")
+        print(f"ERROR: {label} fetch failed: {e}")
         print(f"   {label} history was NOT modified.")
         return 1
 
@@ -272,5 +272,5 @@ def run_platform(label, base_dir, fetch_fn, legacy_precise, csv_name):
     write_csv(state, csv_file, entries)
 
     new = len(history.new_in_last_run(entries))
-    print(f"✅ {label} updated: {len(fetched)} videos fetched, {new} new.")
+    print(f"OK: {label} updated: {len(fetched)} videos fetched, {new} new.")
     return 0

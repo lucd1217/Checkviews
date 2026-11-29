@@ -88,16 +88,16 @@ class ProgressWindow:
                 row["indeterminate"] = False
             if p.get("ok"):
                 row["bar"].config(value=100)
-                row["status"].config(text=row.get("summary") or "Done ✓")
+                row["status"].config(text=row.get("summary") or "Done")
             else:
-                row["status"].config(text=row.get("summary") or "Failed ✗", foreground="#c0392b")
+                row["status"].config(text=row.get("summary") or "Failed", foreground="#c0392b")
             return
-        if "line" in p:                     # a normal output line: keep the final ✅ / ❌ message
+        if "line" in p:                     # a normal output line: keep the final OK / ERROR message
             line = p["line"]
-            if "✅" in line and "updated:" in line:
-                row["summary"] = "✓ " + line.split("updated:", 1)[1].strip()
-            elif "❌" in line and "failed:" in line:
-                row["summary"] = "✗ " + line.split("failed:", 1)[1].strip()
+            if line.startswith("OK:") and "updated:" in line:
+                row["summary"] = line.split("updated:", 1)[1].strip()
+            elif line.startswith("ERROR:") and "failed:" in line:
+                row["summary"] = line.split("failed:", 1)[1].strip()
             return
         stage, done, total = p.get("stage", ""), p.get("done"), p.get("total")
         self._set_progress(row, done, total)
@@ -130,7 +130,7 @@ class ProgressWindow:
                                    foreground="#c0392b")
             self.close_btn.grid(row=3 + len(self.rows), column=0, sticky="e", pady=(10, 0))
         else:
-            self.footer.config(text="All done ✓")
+            self.footer.config(text="All done")
             self.root.after(900, self.root.destroy)
 
     def run(self, work):

@@ -151,7 +151,7 @@ def build_dashboard(s, since_day=None):
         ["Last successful update", (s["meta"].get("last_success") or "never")[:19].replace("T", " ") + " UTC"],
     ]
     if not s["fresh"]:
-        summary.append(["⚠️ STALE", f'last fetch failed: {s["meta"].get("error") or "unknown error"}'])
+        summary.append(["STALE", f'last fetch failed: {s["meta"].get("error") or "unknown error"}'])
 
     # TikTok oldest-first, YouTube newest-first (as before)
     table = read_csv_rows(d / csv_name(ch), reverse=ch["platform"] == "youtube")
@@ -248,7 +248,7 @@ def build_sheet(selected_stats, data, since_day=None):
     for s in selected_stats:
         if not s["fresh"]:
             last_ok = (s["meta"].get("last_success") or "never")[:19].replace("T", " ")
-            summary.append([f'⚠️ {ch_lib.label(s["ch"])} STALE',
+            summary.append([f'{ch_lib.label(s["ch"])} STALE',
                             f"update failed; showing last known data from {last_ok} UTC"])
 
     tables = []
@@ -301,11 +301,11 @@ def main(selected=None):
         stats = channel_stats(ch)
         all_stats.append(stats)
         path = build_dashboard(stats, since_day)
-        print(f"✅ {ch_lib.label(ch)} dashboard: {path.relative_to(BASE_DIR)}"
+        print(f"{ch_lib.label(ch)} dashboard: {path.relative_to(BASE_DIR)}"
               + ("" if stats["fresh"] else "  (last fetch failed: showing last known data)"))
 
     build_sheet(all_stats, data, since_day)
-    print(f"✅ Side-by-side sheet: {SHEET_FILE.name}")
+    print(f"Side-by-side sheet: {SHEET_FILE.name}")
 
 
 if __name__ == "__main__":
