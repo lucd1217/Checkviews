@@ -167,7 +167,7 @@ class ProgressWindow:
         if self.finished and self.q.empty():
             self._finish()
         else:
-            self.root.after(80, self._poll)
+            self.root.after(250, self._poll)   # fewer wake-ups lets the CPU idle (80ms kept it busy)
 
     def _finish(self):
         failed = self.error is not None or any(not r.get("ok") for r in self.rows.values())
@@ -200,7 +200,7 @@ class ProgressWindow:
         self.root.after(300, lambda: self.root.attributes("-topmost", False))
         self.root.after(50, bring_to_front)
         threading.Thread(target=target, daemon=True).start()
-        self.root.after(80, self._poll)
+        self.root.after(250, self._poll)
         self.root.after(1000, self._tick)
         self.root.mainloop()
         if self.error is not None:

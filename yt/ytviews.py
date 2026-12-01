@@ -12,11 +12,16 @@ import channels as ch_lib  # noqa: E402
 from trackerlib import report, run_platform, stream_json  # noqa: E402
 
 WORKERS = 3              # parallel per-video lookups without cookies (kept low: YouTube rate-limits)
-WORKERS_WITH_COOKIES = 8  # a logged-in session is throttled far less, so allow a few more
+WORKERS_WITH_COOKIES = 3  # cookie mode (the fallback) pays ~5s of CPU per process to load them, so keep it low
 MIN_CHUNK = 5            # never split into batches smaller than this. Loading browser cookies costs ~5s per
                          # process, so each process handles a batch instead of paying that per video, and
                          # batches are sized so every worker gets one (no idle workers waiting on a long tail).
 EXTRACTOR_ARGS = ["--extractor-args", "youtube:skip=dash,hls,translated_subs"]  # skips manifests we don't need
+# We only read view counts, never download, so we don't need the download formats. Working those out
+# makes yt-dlp start a JavaScript engine (Deno) for every video to solve YouTube's "n challenge" -
+# about 1 CPU-second per video (5x the rest of the lookup) and it often fails anyway. Turning it off
+# returns the same view counts for a fraction of the CPU and battery.
+NO_FORMATS_ARGS = ["--no-js-runtimes", "--ignore-no-formats-error"]
 BLOCKED_CHUNKS = 2       # this many empty+throttled batches with zero successes => stop, we're blocked
 # Browsers to borrow cookies from, in order. Only installed ones are tried; the first that
 # yields a working lookup is used for the whole run. If none work we fall back to plain lookups.
@@ -78,8 +83,8 @@ def lookup(vid, cwd, browser=None, timeout=120, retries=None):
         try:
             proc = subprocess.run(
                 [
-                    "yt-dlp", "--ignore-errors", "--no-warnings", *cookie_args,
-                    "--dump-json", f"https://www.youtube.com/shorts/{vid}",
+                    "yt-dlp", "--ignore-errors", "--no-warnings", *EXTRACTOR_ARGS, *NO_FORMATS_ARGS,
+                    *cookie_args, "--dump-json", f"https://www.youtube.com/shorts/{vid}",
                 ],
                 capture_output=True, text=True, cwd=cwd, timeout=timeout,
             )
@@ -103,7 +108,7 @@ def lookup_batch(vids, cwd, browser=None, on_found=None):
     each video's data arrives, so callers can show live progress.
     """
     cookie_args = ["--cookies-from-browser", browser] if browser else []
-    cmd = ["yt-dlp", "--ignore-errors", "--no-warnings", *EXTRACTOR_ARGS, *cookie_args,
+    cmd = ["yt-dlp", "--ignore-errors", "--no-warnings", *EXTRACTOR_ARGS, *NO_FORMATS_ARGS, *cookie_args,
            "--dump-json", *[f"https://www.youtube.com/shorts/{v}" for v in vids]]
     found = {}
 
@@ -153,18 +158,15 @@ def make_fetch(channel, base_dir):
         if not flat:
             raise RuntimeError("channel listing returned no shorts")
 
-        report("Checking browser cookies", None, None)
-        browser = pick_cookie_browser(flat[0]["id"], base_dir)
-        if browser:
-            print(f"Using your {browser} cookies for YouTube lookups.")
-        else:
-            print("No usable browser cookies; using plain lookups (slower, easier to rate-limit).")
+        # Plain lookups first: borrowing a browser's cookies costs ~5s of CPU in every yt-dlp process, which
+        # is more than the lookups themselves. Cookies are only brought in below if YouTube blocks us.
+        browser = None
 
         ids = [f["id"] for f in flat]
         found = {}                      # video id -> yt-dlp data
         lock = threading.Lock()
         state = {"empty_throttled": 0, "throttled": False}
-        workers = WORKERS_WITH_COOKIES if browser else WORKERS
+        workers = WORKERS
 
         total = len(ids)
         report("Looking up videos", 0, total)
@@ -201,6 +203,17 @@ def make_fetch(channel, base_dir):
             missing = [i for i in ids if i not in found]
         if missing and browser and (found or not state["throttled"]):
             run_pass(missing, None)              # cookies didn't get them: plain method
+
+        if not found and state["throttled"]:
+            # Plain lookups are being blocked. Last resort: borrow a browser's cookies and try again.
+            report("Checking browser cookies", None, None)
+            browser = pick_cookie_browser(ids[0], base_dir)
+            if browser:
+                print(f"YouTube is throttling plain lookups; using your {browser} cookies instead.")
+                state["empty_throttled"] = 0
+                workers = WORKERS_WITH_COOKIES
+                report("Looking up videos", 0, total)
+                run_pass(ids, browser)
 
         if not found and state["throttled"]:
             raise Blocked(
