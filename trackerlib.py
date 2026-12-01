@@ -4,7 +4,6 @@ Each platform script only has to supply a fetch() that returns a list of
 {"id", "timestamp", "caption", "views", "precise"} dicts. Everything else
 (history merge, delta math, guards, backups, CSV, run metadata) lives here.
 """
-import csv
 import json
 import re
 import shutil
@@ -210,28 +209,21 @@ def apply_fetch(history, fetched, legacy_precise, stamp=None):
 
 # ---------------- OUTPUT ----------------
 
-def write_csv(history_dict, csv_file, entries):
-    """Per-video table. 'New views' and the NEW flag come from the history log, not from stored fields."""
+def video_rows(history_dict, entries):
+    """Per-video table, oldest upload first: [number, caption, views, new views, status] per video.
+    'New views' and the NEW flag come from the history log, not from stored fields. Built on demand
+    from video_history.json + view_log.jsonl, so no separate file has to be kept in step with them."""
     deltas = history.last_run_deltas(entries)
     new_ids = history.new_in_last_run(entries)
     ordered = sorted(history_dict.values(), key=lambda x: (x.get("timestamp") or 0))
-    with open(csv_file, "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(
-            f,
-            fieldnames=["number", "caption", "views", "views_since_last_checked", "status"],
-        )
-        writer.writeheader()
-        for i, v in enumerate(ordered, start=1):
-            vid = v.get("video_id")
-            delta = deltas.get(vid)
-            status = "NEW" if vid in new_ids and v.get("status") == "ACTIVE" else v.get("status", "")
-            writer.writerow({
-                "number": i,
-                "caption": v.get("caption", ""),
-                "views": v.get("views") or "",
-                "views_since_last_checked": format_views(delta) if isinstance(delta, int) else "",
-                "status": status,
-            })
+    rows = []
+    for i, v in enumerate(ordered, start=1):
+        vid = v.get("video_id")
+        delta = deltas.get(vid)
+        status = "NEW" if vid in new_ids and v.get("status") == "ACTIVE" else v.get("status", "")
+        rows.append([i, v.get("caption", ""), v.get("views") or "",
+                     format_views(delta) if isinstance(delta, int) else "", status])
+    return rows
 
 
 def write_meta(base_dir, ok, count=0, error=None):
@@ -249,11 +241,10 @@ def write_meta(base_dir, ok, count=0, error=None):
 
 # ---------------- ENTRY POINT ----------------
 
-def run_platform(label, base_dir, fetch_fn, legacy_precise, csv_name):
+def run_platform(label, base_dir, fetch_fn, legacy_precise):
     started = time.monotonic()
     base_dir = Path(base_dir)
     state_file = base_dir / "video_history.json"
-    csv_file = base_dir / csv_name
     state = load_json(state_file, {})
     history.ensure_log(base_dir)   # make sure the state *before* this run is on record
 
@@ -273,7 +264,6 @@ def run_platform(label, base_dir, fetch_fn, legacy_precise, csv_name):
     write_meta(base_dir, ok=True, count=len(fetched))
     history.record_run(base_dir, state)            # the one history: everything "since" derives from this
     entries = history.load(base_dir)
-    write_csv(state, csv_file, entries)
     timing.log_run(base_dir, len(fetched), time.monotonic() - started)   # only successful runs count
 
     new = len(history.new_in_last_run(entries))

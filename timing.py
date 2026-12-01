@@ -1,8 +1,8 @@
 """Remembers how long recent runs took, so the progress window can show a time-left countdown.
 
-Each channel folder keeps run_times.json: the last 10 successful runs as {videos, seconds}. The
-typical seconds-per-video (the median, so one throttled run doesn't skew it) predicts the next run.
-Once a run is under way, its own live pace is blended in, so the estimate corrects itself if the
+Each channel's run_meta.json keeps "recent_runs": the last 10 successful runs as {videos, seconds}.
+The typical seconds-per-video (the median, so one throttled run doesn't skew it) predicts the next
+run. Once a run is under way, its own live pace is blended in, so the estimate corrects itself if the
 network is faster or slower than usual today. That live pace is also what covers connection speed:
 no separate speed test is needed.
 """
@@ -12,26 +12,48 @@ from statistics import median
 
 KEEP = 10            # how many past runs to remember
 LIVE_FROM = 0.10     # start trusting the run's own pace once this fraction of the work is done
-FILE = "run_times.json"
+META = "run_meta.json"
+LEGACY = "run_times.json"   # where these used to live, before they moved into run_meta.json
+
+
+def _read(path, default):
+    try:
+        return json.loads(Path(path).read_text())
+    except (OSError, json.JSONDecodeError):
+        return default
 
 
 def _load(base_dir):
-    try:
-        runs = json.loads((Path(base_dir) / FILE).read_text())
-        return [r for r in runs if isinstance(r, dict)] if isinstance(runs, list) else []
-    except (OSError, json.JSONDecodeError):
-        return []
+    """The remembered runs: from run_meta.json, or from the old run_times.json if not moved yet."""
+    meta = _read(Path(base_dir) / META, {})
+    runs = meta.get("recent_runs") if isinstance(meta, dict) else None
+    if not isinstance(runs, list):
+        runs = _read(Path(base_dir) / LEGACY, [])
+    return [r for r in runs if isinstance(r, dict)] if isinstance(runs, list) else []
+
+
+def _store(base_dir, runs):
+    path = Path(base_dir) / META
+    meta = _read(path, {})
+    meta = meta if isinstance(meta, dict) else {}
+    meta["recent_runs"] = runs
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(meta, indent=2))
+    tmp.replace(path)
 
 
 def log_run(base_dir, videos, seconds):
     """Record one successful run (how many videos it handled and how long it took)."""
     if not videos or seconds <= 0:
         return
-    path = Path(base_dir) / FILE
-    runs = (_load(base_dir) + [{"videos": int(videos), "seconds": round(seconds, 1)}])[-KEEP:]
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(runs, indent=1))
-    tmp.replace(path)
+    _store(base_dir, (_load(base_dir) + [{"videos": int(videos), "seconds": round(seconds, 1)}])[-KEEP:])
+
+
+def migrate_legacy(base_dir):
+    """Copy the old run_times.json into run_meta.json (once). The caller archives the old file."""
+    base_dir = Path(base_dir)
+    if (base_dir / LEGACY).exists() and not isinstance(_read(base_dir / META, {}).get("recent_runs"), list):
+        _store(base_dir, _load(base_dir)[-KEEP:])
 
 
 def seconds_per_video(base_dir):
@@ -43,9 +65,8 @@ def seconds_per_video(base_dir):
 
 def expected_videos(base_dir):
     """How many videos a run will probably handle: what was ACTIVE last time."""
-    try:
-        state = json.loads((Path(base_dir) / "video_history.json").read_text())
-    except (OSError, json.JSONDecodeError):
+    state = _read(Path(base_dir) / "video_history.json", None)
+    if not isinstance(state, dict):
         return None
     return sum(1 for v in state.values() if v.get("status") == "ACTIVE") or None
 

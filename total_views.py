@@ -3,9 +3,8 @@
     <channel dir>/video_history.json   current state of each video (caption, upload time, status, latest views)
     <channel dir>/view_log.jsonl       THE history: per-video views at every run. All growth, new-upload,
                                        per-run-total and since-date numbers are derived from this alone
-    <channel dir>/run_meta.json        last run / last success
-    <channel dir>/<platform>_data.csv  per-video table
-    <channel dir>/dashboard.csv        summary + table for that channel only
+    <channel dir>/run_meta.json        last run / last success / recent run durations
+    <channel dir>/dashboard.csv        summary + per-video table for that channel only
     <channel dir>/history.csv          per-run totals, derived from view_log.jsonl (not a source)
 
 Nothing here adds channels or platforms together. Earnings are per channel:
@@ -17,7 +16,8 @@ from pathlib import Path
 
 import channels as ch_lib
 import history
-from trackerlib import load_json, parse_views
+import timing
+from trackerlib import load_json, parse_views, video_rows
 
 BASE_DIR = Path(__file__).parent
 SHEET_FILE = BASE_DIR / "total_views.csv"   # side-by-side view of the channels you picked
@@ -31,10 +31,6 @@ def fmt(n):
 
 def fmt_dollars(n):
     return f"${n:,.2f}"
-
-
-def csv_name(ch):
-    return "tiktok_data.csv" if ch["platform"] == "tiktok" else "youtube_data.csv"
 
 
 def channel_stats(ch):
@@ -67,15 +63,13 @@ def channel_stats(ch):
             "fresh": fresh, "meta": meta, "include_missing": include_missing}
 
 
-def read_csv_rows(path, reverse=False):
-    rows = []
-    if not path.exists():
-        return rows
-    with open(path, newline="", encoding="utf-8") as f:
-        for row in csv.DictReader(f):
-            rows.append([row.get("number", ""), row.get("caption", ""), row.get("views", ""),
-                         row.get("views_since_last_checked", ""), row.get("status", "")])
-    if reverse:
+def channel_rows(ch):
+    """The per-video table for one channel, built from its history (nothing is stored for it).
+    TikTok oldest-first, YouTube newest-first (as before)."""
+    d = BASE_DIR / ch["dir"]
+    history.ensure_log(d)
+    rows = video_rows(load_json(d / "video_history.json", {}), history.load(d))
+    if ch["platform"] == "youtube":
         rows.reverse()
     return rows
 
@@ -153,8 +147,7 @@ def build_dashboard(s, since_day=None):
     if not s["fresh"]:
         summary.append(["STALE", f'last fetch failed: {s["meta"].get("error") or "unknown error"}'])
 
-    # TikTok oldest-first, YouTube newest-first (as before)
-    table = read_csv_rows(d / csv_name(ch), reverse=ch["platform"] == "youtube")
+    table = channel_rows(ch)
     n = max(len(summary), len(table))
     summary += [["", ""]] * (n - len(summary))
     table += [["", "", "", "", ""]] * (n - len(table))
@@ -253,9 +246,7 @@ def build_sheet(selected_stats, data, since_day=None):
 
     tables = []
     for s in selected_stats:
-        ch = s["ch"]
-        # TikTok oldest-first, YouTube newest-first (as before)
-        tables.append(read_csv_rows(BASE_DIR / ch["dir"] / csv_name(ch), reverse=ch["platform"] == "youtube"))
+        tables.append(channel_rows(s["ch"]))
 
     n = max([len(summary)] + [len(t) for t in tables])
     summary += [["", ""]] * (n - len(summary))
@@ -276,12 +267,15 @@ def build_sheet(selected_stats, data, since_day=None):
 
 def archive_old_files(data):
     """Move retired files into archive/ (never deleted): the old shared snapshots/earnings files, and each
-    channel's snapshots.csv, which the history log has replaced."""
+    channel's snapshots.csv (replaced by the history log), <platform>_data.csv (the per-video table is
+    now built on the fly) and run_times.json (now part of run_meta.json)."""
     moves = [(BASE_DIR / n, ARCHIVE_DIR / (Path(n).stem + "_retired" + Path(n).suffix))
              for n in ("snapshots.csv", "snapshots_v1.csv", "earnings.csv")]
     for ch in data["channels"]:
-        moves.append((BASE_DIR / ch["dir"] / "snapshots.csv",
-                      ARCHIVE_DIR / f'{Path(ch["dir"]).name}_snapshots_retired.csv'))
+        d = BASE_DIR / ch["dir"]
+        timing.migrate_legacy(d)        # copy the old run durations into run_meta.json before archiving
+        for name in ("snapshots.csv", "tiktok_data.csv", "youtube_data.csv", "run_times.json"):
+            moves.append((d / name, ARCHIVE_DIR / f'{Path(ch["dir"]).name}_{Path(name).stem}_retired{Path(name).suffix}'))
     for src, dest in moves:
         if src.exists():
             ARCHIVE_DIR.mkdir(exist_ok=True)

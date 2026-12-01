@@ -79,7 +79,7 @@ def make_fetch(channel, base_dir):
 def run(channel):
     base_dir = ch_lib.channel_dir(channel)
     return run_platform(ch_lib.label(channel), base_dir, make_fetch(channel, base_dir),
-                        legacy_precise=True, csv_name="tiktok_data.csv")
+                        legacy_precise=True)
 
 
 if __name__ == "__main__":

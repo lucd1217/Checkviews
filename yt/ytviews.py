@@ -251,7 +251,7 @@ def run(channel):
     # legacy_precise=False: history written before exact lookups used rounded
     # counts, so those entries are re-baselined once rather than faking growth.
     return run_platform(ch_lib.label(channel), base_dir, make_fetch(channel, base_dir),
-                        legacy_precise=False, csv_name="youtube_data.csv")
+                        legacy_precise=False)
 
 
 if __name__ == "__main__":
