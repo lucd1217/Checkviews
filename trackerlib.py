@@ -10,8 +10,11 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
+
+import timing
 
 MIN_KEEP_RATIO = 0.5   # abort if a fetch returns < 50% of the known ACTIVE videos
 MIN_GUARD_VIDEOS = 10  # ...but only enforce that once we know at least this many
@@ -247,6 +250,7 @@ def write_meta(base_dir, ok, count=0, error=None):
 # ---------------- ENTRY POINT ----------------
 
 def run_platform(label, base_dir, fetch_fn, legacy_precise, csv_name):
+    started = time.monotonic()
     base_dir = Path(base_dir)
     state_file = base_dir / "video_history.json"
     csv_file = base_dir / csv_name
@@ -270,6 +274,7 @@ def run_platform(label, base_dir, fetch_fn, legacy_precise, csv_name):
     history.record_run(base_dir, state)            # the one history: everything "since" derives from this
     entries = history.load(base_dir)
     write_csv(state, csv_file, entries)
+    timing.log_run(base_dir, len(fetched), time.monotonic() - started)   # only successful runs count
 
     new = len(history.new_in_last_run(entries))
     print(f"OK: {label} updated: {len(fetched)} videos fetched, {new} new.")
