@@ -1,14 +1,13 @@
-"""Per-channel dashboards. Every channel is fully self-contained in its own folder:
+"""Per-channel dashboards. Each channel keeps its data in its own folder:
 
-    <channel dir>/video_history.json   current state of each video (caption, upload time, status, latest views)
-    <channel dir>/view_log.jsonl       THE history: per-video views at every run. All growth, new-upload,
-                                       per-run-total and since-date numbers are derived from this alone
-    <channel dir>/run_meta.json        last run / last success / recent run durations
-    <channel dir>/dashboard.csv        summary + per-video table for that channel only
-    <channel dir>/history.csv          per-run totals, derived from view_log.jsonl (not a source)
+    <channel dir>/video_history.json   current state of each video (caption, upload time, status, views)
+    <channel dir>/view_log.jsonl       per-video views at every run; growth, new-upload, per-run-total
+                                       and since-date figures are derived from it
+    <channel dir>/run_meta.json        last run, last success, recent run durations
+    <channel dir>/dashboard.csv        summary and per-video table for the channel
+    <channel dir>/history.csv          per-run totals, derived from view_log.jsonl
 
-Nothing here adds channels or platforms together. Earnings are per channel:
-views x that channel's RPM (cents per 1,000 views, set in the picker dialog).
+Earnings are views x the channel's RPM (cents per 1,000 views).
 """
 import csv
 import shutil
@@ -20,7 +19,7 @@ import timing
 from trackerlib import load_json, parse_views, video_rows
 
 BASE_DIR = Path(__file__).parent
-SHEET_FILE = BASE_DIR / "total_views.csv"   # side-by-side view of the channels you picked
+SHEET_FILE = BASE_DIR / "total_views.csv"   # combined sheet for the selected channels
 ARCHIVE_DIR = BASE_DIR / "archive"
 
 # ---------------- HELPERS ----------------
@@ -34,8 +33,8 @@ def fmt_dollars(n):
 
 
 def channel_stats(ch):
-    """Totals for one channel (current state), plus growth/new uploads for its latest run (from the history).
-    Growth/new-upload views are zeroed if its last fetch failed."""
+    """Totals for one channel plus growth and new uploads from its latest run (from the history).
+    Growth and new-upload views are zero if the last fetch failed."""
     d = BASE_DIR / ch["dir"]
     state = load_json(d / "video_history.json", {})
     meta = load_json(d / "run_meta.json", {})
@@ -64,8 +63,8 @@ def channel_stats(ch):
 
 
 def channel_rows(ch):
-    """The per-video table for one channel, built from its history (nothing is stored for it).
-    TikTok oldest-first, YouTube newest-first (as before)."""
+    """Per-video table for one channel, built from its history.
+    TikTok oldest first, YouTube newest first."""
     d = BASE_DIR / ch["dir"]
     history.ensure_log(d)
     rows = video_rows(load_json(d / "video_history.json", {}), history.load(d))
@@ -75,7 +74,7 @@ def channel_rows(ch):
 
 
 def views_since(ch, since_day):
-    """Views gained by `ch` since the start of `since_day`, from the channel's history log."""
+    """Views gained by `ch` since the start of `since_day`, from the history log."""
     d = BASE_DIR / ch["dir"]
     history.ensure_log(d)
     return history.views_since(history.load(d), load_json(d / "video_history.json", {}),
@@ -83,7 +82,7 @@ def views_since(ch, since_day):
 
 
 def since_rows(s, since_day):
-    """Summary rows for 'views / earnings since <date>' (empty list if no date was chosen)."""
+    """Summary rows for views and earnings since a date (empty if no date is set)."""
     if not since_day:
         return []
     label = since_day.isoformat()
@@ -101,7 +100,7 @@ def since_rows(s, since_day):
 
 
 def money(s):
-    """(total earnings, earnings from this run's new views) as '$x.xx' strings for one channel."""
+    """(total earnings, earnings from this run's new views) as '$x.xx' strings."""
     rpm = ch_lib.get_rpm(s["ch"])
     if rpm is None:
         return "set RPM in the picker", "set RPM in the picker"
@@ -112,7 +111,7 @@ def money(s):
 # ---------------- PER-RUN HISTORY (derived from the log) ----------------
 
 def export_timeline(ch):
-    """history.csv: one row per run, regenerated from the channel's log every time."""
+    """Write history.csv: one row per run, regenerated from the log."""
     d = BASE_DIR / ch["dir"]
     rows = history.timeline(history.load(d), ch["platform"])
     with open(d / "history.csv", "w", newline="", encoding="utf-8") as f:
@@ -164,11 +163,11 @@ def build_dashboard(s, since_day=None):
     return path
 
 
-# ---------------- SIDE-BY-SIDE SHEET (a view only; every channel keeps its own data) ----------------
+# ---------------- COMBINED SHEET (each channel keeps its own data) ----------------
 
 def grand_total_rows(selected_stats, since_day=None):
-    """Grand totals across the selected channels. Computed from each channel's own numbers every time the
-    sheet is built; nothing here is stored. (Only shown when more than one channel is selected.)"""
+    """Grand totals across the selected channels, computed each time the sheet is built.
+    Shown only when more than one channel is selected."""
     if len(selected_stats) < 2:
         return []
     G = "GRAND TOTAL"
@@ -178,7 +177,7 @@ def grand_total_rows(selected_stats, since_day=None):
     new_count = sum(s["new_count"] for s in selected_stats)
 
     def money_sum(pairs, no_rpm_note=True):
-        """Sum views x RPM over channels that have an RPM; say how many were left out."""
+        """Sum views x RPM over channels that have an RPM, noting how many were left out."""
         priced = [(v, ch_lib.get_rpm(s["ch"])) for s, v in pairs if ch_lib.get_rpm(s["ch"]) is not None]
         left_out = len(pairs) - len(priced)
         if not priced:
@@ -218,8 +217,8 @@ def grand_total_rows(selected_stats, since_day=None):
 
 
 def build_sheet(selected_stats, data, since_day=None):
-    """total_views.csv: summary column on the left, then one table per selected channel.
-    Each channel's earnings use its own RPM. Grand totals are computed on the fly from the channels shown."""
+    """Write total_views.csv: a summary column, then one table per selected channel.
+    Each channel's earnings use its own RPM."""
     summary = []
     for s in selected_stats:
         label = ch_lib.label(s["ch"])
@@ -232,12 +231,12 @@ def build_sheet(selected_stats, data, since_day=None):
             [f"{label} Earnings", total_earn],
             [f"{label} Increase in Earnings", new_earn],
             *[[f"{label} {r[0]}", r[1]] for r in since_rows(s, since_day)],
-            ["", ""],                       # blank row: space between each channel's totals
+            ["", ""],                       # blank row between channels
         ]
     grand = grand_total_rows(selected_stats, since_day)
     summary += grand
     if grand:
-        summary.append(["", ""])            # space after the grand totals
+        summary.append(["", ""])            # blank row after the grand totals
     for s in selected_stats:
         if not s["fresh"]:
             last_ok = (s["meta"].get("last_success") or "never")[:19].replace("T", " ")
@@ -266,14 +265,13 @@ def build_sheet(selected_stats, data, since_day=None):
 # ---------------- ONE-TIME MIGRATION ----------------
 
 def archive_old_files(data):
-    """Move retired files into archive/ (never deleted): the old shared snapshots/earnings files, and each
-    channel's snapshots.csv (replaced by the history log), <platform>_data.csv (the per-video table is
-    now built on the fly) and run_times.json (now part of run_meta.json)."""
+    """Move retired files into archive/ (nothing is deleted): the old shared snapshot and earnings
+    files, and per channel snapshots.csv, <platform>_data.csv and run_times.json."""
     moves = [(BASE_DIR / n, ARCHIVE_DIR / (Path(n).stem + "_retired" + Path(n).suffix))
              for n in ("snapshots.csv", "snapshots_v1.csv", "earnings.csv")]
     for ch in data["channels"]:
         d = BASE_DIR / ch["dir"]
-        timing.migrate_legacy(d)        # copy the old run durations into run_meta.json before archiving
+        timing.migrate_legacy(d)        # copy run durations into run_meta.json before archiving
         for name in ("snapshots.csv", "tiktok_data.csv", "youtube_data.csv", "run_times.json"):
             moves.append((d / name, ARCHIVE_DIR / f'{Path(ch["dir"]).name}_{Path(name).stem}_retired{Path(name).suffix}'))
     for src, dest in moves:

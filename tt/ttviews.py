@@ -13,8 +13,8 @@ IMPERSONATE_TARGET = "Chrome-124"
 # ---------------- FETCH ----------------
 
 def sources_for(channel):
-    """Most reliable first. A stored channel_id (secUid) works for handles yt-dlp
-    can't resolve by name; plain profile URLs work for everything else."""
+    """Sources in order of reliability: the stored channel_id (secUid) for handles yt-dlp can't
+    resolve by name, then the profile URL."""
     sources = []
     if channel.get("channel_id"):
         sources.append(f"tiktokuser:{channel['channel_id']}")
@@ -23,8 +23,8 @@ def sources_for(channel):
 
 
 def fetch_source(source, cwd, expected=None):
-    """Fetch one source, reporting progress as each video arrives. `expected` is roughly how many
-    videos we saw last time, so the progress bar has something to fill toward."""
+    """Fetch one source, reporting progress per video. `expected` is the approximate video count
+    from the last run, used as the progress bar's target."""
     videos = []
 
     def on_video(data):

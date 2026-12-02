@@ -2,9 +2,8 @@
 
 cd "$(dirname "$0")"
 
-# The picker dialog needs Tk 8.6+. Apple's /usr/bin/python3 ships Tk 8.5, which
-# hangs without drawing anything, and a Finder-launched shell can pick it up first.
-# So choose the first interpreter that has a modern Tk.
+# The picker needs Tk 8.6+. Apple's /usr/bin/python3 ships Tk 8.5, which hangs without drawing,
+# and a Finder-launched shell can pick it up first. Use the first interpreter with a modern Tk.
 PY=""
 for cand in \
     /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 \
@@ -25,12 +24,12 @@ if [ -z "$PY" ]; then
 fi
 
 echo "Using $PY"
-# Asks which channels to check (defaults to last time), updates them, rebuilds the dashboard
+# pick channels, update them, rebuild the dashboard
 "$PY" run.py $EXTRA
 
 echo ""
 echo "Opening quick preview..."
 
-# total_views.csv shows every channel you picked side by side
-# Replace the shell with Quick Look (NO terminal prompt possible)
+# total_views.csv shows the selected channels side by side
+# exec replaces the shell with Quick Look
 exec qlmanage -p total_views.csv >/dev/null 2>&1

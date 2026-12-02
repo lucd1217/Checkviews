@@ -1,19 +1,17 @@
-"""Remembers how long recent runs took, so the progress window can show a time-left countdown.
+"""Run timing and time-left estimates.
 
 Each channel's run_meta.json keeps "recent_runs": the last 10 successful runs as {videos, seconds}.
-The typical seconds-per-video (the median, so one throttled run doesn't skew it) predicts the next
-run. Once a run is under way, its own live pace is blended in, so the estimate corrects itself if the
-network is faster or slower than usual today. That live pace is also what covers connection speed:
-no separate speed test is needed.
+The median seconds per video predicts the next run. During a run, the live pace is blended in as
+progress grows.
 """
 import json
 from pathlib import Path
 from statistics import median
 
-KEEP = 10            # how many past runs to remember
-LIVE_FROM = 0.10     # start trusting the run's own pace once this fraction of the work is done
+KEEP = 10            # runs kept
+LIVE_FROM = 0.10     # fraction of work done before the live pace is used
 META = "run_meta.json"
-LEGACY = "run_times.json"   # where these used to live, before they moved into run_meta.json
+LEGACY = "run_times.json"   # previous file for recent runs
 
 
 def _read(path, default):
@@ -24,7 +22,7 @@ def _read(path, default):
 
 
 def _load(base_dir):
-    """The remembered runs: from run_meta.json, or from the old run_times.json if not moved yet."""
+    """Recent runs from run_meta.json, or from run_times.json if not migrated yet."""
     meta = _read(Path(base_dir) / META, {})
     runs = meta.get("recent_runs") if isinstance(meta, dict) else None
     if not isinstance(runs, list):
@@ -43,28 +41,28 @@ def _store(base_dir, runs):
 
 
 def log_run(base_dir, videos, seconds):
-    """Record one successful run (how many videos it handled and how long it took)."""
+    """Record one successful run."""
     if not videos or seconds <= 0:
         return
     _store(base_dir, (_load(base_dir) + [{"videos": int(videos), "seconds": round(seconds, 1)}])[-KEEP:])
 
 
 def migrate_legacy(base_dir):
-    """Copy the old run_times.json into run_meta.json (once). The caller archives the old file."""
+    """Copy run_times.json into run_meta.json if not already there."""
     base_dir = Path(base_dir)
     if (base_dir / LEGACY).exists() and not isinstance(_read(base_dir / META, {}).get("recent_runs"), list):
         _store(base_dir, _load(base_dir)[-KEEP:])
 
 
 def seconds_per_video(base_dir):
-    """Typical seconds per video over the remembered runs, or None if there are none yet."""
+    """Median seconds per video over recent runs, or None."""
     rates = [r["seconds"] / r["videos"] for r in _load(base_dir)
              if r.get("videos") and r.get("seconds")]
     return median(rates) if rates else None
 
 
 def expected_videos(base_dir):
-    """How many videos a run will probably handle: what was ACTIVE last time."""
+    """Expected video count: the number ACTIVE in the last run."""
     state = _read(Path(base_dir) / "video_history.json", None)
     if not isinstance(state, dict):
         return None
@@ -72,23 +70,21 @@ def expected_videos(base_dir):
 
 
 def remaining(rate, total, elapsed, done=None, offset=0.0):
-    """Seconds left, or None if there's nothing to base a guess on yet.
+    """Estimated seconds left, or None if there is no basis for one.
 
-    rate: typical seconds per video (or None).  total: videos this run will handle.
-    elapsed: seconds since the run started.  done: videos finished so far.
-    offset: seconds spent before the counted work began (listing, cookie check), so that
-    setup time isn't mistaken for slow per-video progress.
+    rate: typical seconds per video.  total: videos in this run.  elapsed: seconds since start.
+    done: videos finished.  offset: seconds spent on setup before the counted work began.
     """
-    est = rate * total if rate and total else None          # the prediction from past runs
+    est = rate * total if rate and total else None          # prediction from past runs
     if done and total and done / total >= LIVE_FROM:
         frac = min(done / total, 1.0)
-        live = offset + max(0.0, elapsed - offset) / frac    # what this run's own pace implies
+        live = offset + max(0.0, elapsed - offset) / frac    # estimate from this run's pace
         est = live if est is None else (1 - frac) * est + frac * live
     return None if est is None else max(0.0, est - elapsed)
 
 
 def fmt(seconds):
-    """'about 2m 05s left' style text."""
+    """Format seconds as text such as 'about 2m 05s left'."""
     if seconds is None:
         return ""
     s = int(round(seconds))

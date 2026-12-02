@@ -1,20 +1,18 @@
-"""The one history every time-based number comes from.
+"""Time-based history for each channel.
 
-Each channel has an append-only log, <channel dir>/view_log.jsonl. One line per
+Each channel has an append-only log, <channel dir>/view_log.jsonl, with one line per
 successful run:
 
     {"at": "<iso time>", "views": {"<video id>": 1234, ...}, "status": {"<video id>": "A" | "M"}}
 
-("A" = ACTIVE, "M" = MISSING. Older lines written before statuses were recorded
-have no "status" and count every video in them.)
+"A" = ACTIVE, "M" = MISSING. Entries without "status" predate status tracking and count every video.
 
-Everything that depends on time is derived from this log, nothing else:
-  - growth since the last run, and which videos are new       -> run_summary / last_run_deltas
-  - per-run totals over time (the old snapshots.csv)           -> timeline
-  - views gained since any date                                -> views_since
+Derived from the log:
+  - growth since the last run and new videos   -> run_summary / last_run_deltas
+  - per-run totals over time                   -> timeline
+  - views gained since a date                  -> views_since
 
-video_history.json only holds the *current* state (caption, upload time, status,
-latest views). It is no longer a source for any "since" or "growth" figure.
+video_history.json holds only the current state of each video.
 """
 import json
 from datetime import datetime, timezone
@@ -23,7 +21,7 @@ from pathlib import Path
 VIEW_LOG_NAME = "view_log.jsonl"
 
 
-# ---------------- small helpers (kept here so this module has no dependencies) ----------------
+# ---------------- helpers ----------------
 
 def _load_json(path, default):
     path = Path(path)
@@ -47,7 +45,7 @@ def _now_iso():
 
 
 def counts_missing(platform):
-    """Whether MISSING videos still count toward a channel's total (TikTok yes, YouTube no)."""
+    """Whether MISSING videos count toward a channel's total (TikTok yes, YouTube no)."""
     return platform == "tiktok"
 
 
@@ -74,8 +72,8 @@ def record_run(base_dir, history, at=None):
 
 
 def ensure_log(base_dir):
-    """If a channel has history but no log yet, record its current state as the first entry,
-    stamped with its last successful update."""
+    """If a channel has history but no log, record its current state as the first entry,
+    stamped with the last successful update."""
     base_dir = Path(base_dir)
     log_file = base_dir / VIEW_LOG_NAME
     history_file = base_dir / "video_history.json"
@@ -111,7 +109,7 @@ def load(base_dir):
 def counted_ids(entry, platform):
     """Videos in this entry that count toward the channel total."""
     status = entry.get("status")
-    if status is None:                      # old line: no status recorded, count everything
+    if status is None:                      # entry without statuses: count every video
         return set(entry["views"])
     keep_missing = counts_missing(platform)
     return {v for v in entry["views"] if status.get(v, "A") == "A" or (keep_missing and status.get(v) == "M")}
@@ -122,12 +120,12 @@ def total_of(entry, platform):
 
 
 def run_summary(entries, platform, index=-1):
-    """What entry `index` added compared with the entry before it.
+    """What entry `index` added compared with the previous entry.
 
-    growth      = views gained by videos that already existed (never negative per video)
-    new_views   = views held by videos that first appear in this entry
-    new_ids     = those videos
-    Returns None if there is no earlier entry to compare with.
+    growth    = views gained by videos that already existed (never negative per video)
+    new_views = views held by videos first seen in this entry
+    new_ids   = those videos
+    Returns None if there is no earlier entry.
     """
     if len(entries) < 2 or index == -len(entries) or index == 0:
         return None
@@ -147,7 +145,7 @@ def run_summary(entries, platform, index=-1):
 
 
 def last_run_deltas(entries):
-    """Per-video change in the latest run: {video_id: delta}. Videos new in that run map to None."""
+    """Per-video change in the latest run: {video_id: delta}. New videos map to None."""
     if len(entries) < 2:
         return {}
     cur, prev = entries[-1], entries[-2]
@@ -162,14 +160,14 @@ def last_run_deltas(entries):
 
 
 def new_in_last_run(entries):
-    """Video ids that first appeared in the latest run (empty if there is nothing to compare with)."""
+    """Video ids first seen in the latest run (empty if there is nothing to compare with)."""
     if len(entries) < 2:
         return set()
     return set(entries[-1]["views"]) - set(entries[-2]["views"])
 
 
 def timeline(entries, platform):
-    """One row per run: time, total, growth, new-upload views. (This replaces snapshots.csv.)"""
+    """One row per run: time, total, growth, new-upload views."""
     rows = []
     for i, e in enumerate(entries):
         s = run_summary(entries, platform, i)
@@ -181,9 +179,9 @@ def timeline(entries, platform):
 def views_since(entries, current_history, platform, since_day):
     """Views gained since the start of `since_day` (local time).
 
-    Compares each currently-counted video's views now with its views in the last log entry
-    at or before that moment; videos that didn't exist then count in full. If the log only
-    starts after that moment, the earliest entry is used and partial=True. None if no log.
+    Compares each counted video's current views with its views in the last log entry at or
+    before that moment; videos that didn't exist then count in full. If the log starts after
+    that moment, the earliest entry is used and partial=True. Returns None if there is no log.
     """
     if not entries:
         return None

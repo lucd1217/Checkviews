@@ -1,11 +1,9 @@
-"""Entry point: ask which channels to check, update them, rebuild the dashboard.
+"""Entry point: choose channels, update them, rebuild the dashboard.
 
-  python3 run.py           # show the picker dialog
-  python3 run.py --last    # skip the dialog, re-check whatever was checked last
+  python3 run.py           # show the picker
+  python3 run.py --last    # skip the picker and use the last selection
 
-Platforms run at the same time (e.g. TikTok and YouTube together). Channels on the
-same platform run one after another, so several YouTube channels never pile up
-requests and trigger YouTube's rate limiting.
+Platforms run in parallel. Channels on the same platform run one after another to avoid rate limits.
 """
 import json
 import os
@@ -26,7 +24,7 @@ RUNNERS = {"tiktok": "ttviews", "youtube": "ytviews"}
 
 
 def resolve_new(data, platform, raw):
-    """Parse + validate a typed-in account and save it to the registry."""
+    """Parse and validate a typed-in account and save it to the registry."""
     try:
         ch = ch_lib.parse_account(platform, raw)
     except ValueError as e:
@@ -41,24 +39,24 @@ def resolve_new(data, platform, raw):
 
 
 def choose(data, use_last):
-    """Returns (selected channels or None, whether the picker window worked)."""
+    """Returns (selected channels or None, whether the picker worked)."""
     if use_last:
         return ch_lib.last_selected(data), False
     try:
         import dialog
         return dialog.pick_channels(data, lambda p, r: resolve_new(data, p, r)), True
-    except Exception as e:  # no display / Tk problem: fall back rather than fail
+    except Exception as e:  # no display or Tk failure: use the last selection
         last = ", ".join(ch_lib.label(c) for c in ch_lib.last_selected(data))
         print("\n" + "!" * 60)
         print(f"!!  COULD NOT SHOW THE CHANNEL PICKER: {e}")
         print(f"!!  Using the last selection instead: {last}")
         print("!" * 60 + "\n")
-        time.sleep(5)  # long enough to read before the output scrolls
+        time.sleep(5)  # pause so the message can be read
         return ch_lib.last_selected(data), False
 
 
 def run_one(ch):
-    """Update a single channel in this process (used by the --only child processes)."""
+    """Update one channel in this process (used by --only child processes)."""
     module = __import__(RUNNERS[ch["platform"]])
     return module.run(ch)
 
@@ -68,12 +66,12 @@ def child_command(ch):
 
 
 def run_parallel(selected, build_cmd=child_command, on_event=None):
-    """Run one worker per platform at once; within a platform, channels go in order.
+    """Run one worker per platform in parallel; channels within a platform run in order.
 
-    Each channel runs in its own process so output can be prefixed per channel. If on_event is given,
-    it is called as on_event(channel, payload) with progress updates, output lines and a final
-    {"finished": True, "ok": ...}. Progress lines are never printed as normal output.
-    Returns the number of channels that failed.
+    Each channel runs in its own process so output can be prefixed per channel. If on_event is
+    given, it is called as on_event(channel, payload) with progress updates, output lines and a
+    final {"finished": True, "ok": ...}. Progress lines are not printed. Returns the number of
+    channels that failed.
     """
     groups = {}
     for ch in selected:
@@ -127,7 +125,7 @@ def run_parallel(selected, build_cmd=child_command, on_event=None):
 def main():
     data = ch_lib.load()
 
-    if "--only" in sys.argv:  # child mode: update exactly one channel, nothing else
+    if "--only" in sys.argv:  # child mode: update one channel only
         ch = ch_lib.by_id(data, sys.argv[sys.argv.index("--only") + 1])
         return run_one(ch) if ch else 2
 
@@ -140,8 +138,8 @@ def main():
     ch_lib.save(data)
 
     def work(post=None):
-        """Update every selected channel, then build the sheet. Runs in a background thread when a
-        progress window is showing, so the window stays responsive."""
+        """Update every selected channel, then build the sheet. Runs in a background thread when the
+        progress window is shown."""
         on_event = (lambda ch, payload: post(ch["id"], payload)) if post else None
         failed = run_parallel(selected, on_event=on_event)
         if post:
@@ -151,11 +149,11 @@ def main():
         return failed
 
     window = None
-    if gui:  # the picker was used, so a window system exists; show progress instead of freezing
+    if gui:  # picker was used, so a display exists: show the progress window
         try:
             from progress import ProgressWindow
             window = ProgressWindow(selected)
-        except Exception as e:  # noqa: BLE001 - never block the run on a cosmetic window
+        except Exception as e:  # noqa: BLE001 - the window is optional
             print(f"(No progress window: {e})")
     failures = window.run(work) if window else work()
     return 1 if failures else 0

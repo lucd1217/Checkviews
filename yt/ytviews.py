@@ -11,20 +11,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import channels as ch_lib  # noqa: E402
 from trackerlib import report, run_platform, stream_json  # noqa: E402
 
-WORKERS = 3              # parallel per-video lookups without cookies (kept low: YouTube rate-limits)
-WORKERS_WITH_COOKIES = 3  # cookie mode (the fallback) pays ~5s of CPU per process to load them, so keep it low
-MIN_CHUNK = 5            # never split into batches smaller than this. Loading browser cookies costs ~5s per
-                         # process, so each process handles a batch instead of paying that per video, and
-                         # batches are sized so every worker gets one (no idle workers waiting on a long tail).
-EXTRACTOR_ARGS = ["--extractor-args", "youtube:skip=dash,hls,translated_subs"]  # skips manifests we don't need
-# We only read view counts, never download, so we don't need the download formats. Working those out
-# makes yt-dlp start a JavaScript engine (Deno) for every video to solve YouTube's "n challenge" -
-# about 1 CPU-second per video (5x the rest of the lookup) and it often fails anyway. Turning it off
-# returns the same view counts for a fraction of the CPU and battery.
+WORKERS = 3              # parallel lookup batches without cookies (kept low to avoid rate limits)
+WORKERS_WITH_COOKIES = 3  # parallel lookup batches in cookie mode (each process spends ~5s of CPU loading cookies)
+MIN_CHUNK = 5            # minimum batch size: loading browser cookies costs ~5s per process, so each process handles
+                         # a batch, sized so every worker gets one
+EXTRACTOR_ARGS = ["--extractor-args", "youtube:skip=dash,hls,translated_subs"]  # skip manifests that aren't needed
+# Formats aren't needed (view counts only). Resolving them starts a JavaScript engine (Deno) per
+# video for YouTube's n challenge: ~1 CPU-second per video, and it often fails. Disabling it
+# returns the same view counts for much less CPU.
 NO_FORMATS_ARGS = ["--no-js-runtimes", "--ignore-no-formats-error"]
-BLOCKED_CHUNKS = 2       # this many empty+throttled batches with zero successes => stop, we're blocked
-# Browsers to borrow cookies from, in order. Only installed ones are tried; the first that
-# yields a working lookup is used for the whole run. If none work we fall back to plain lookups.
+BLOCKED_CHUNKS = 2       # empty throttled batches with no successes before stopping (blocked)
+# Browsers whose cookies can be used, in order. Only installed ones are tried; the first
+# working one is used for the run.
 COOKIE_BROWSERS = [
     ("chrome", "Google Chrome"),
     ("brave", "Brave Browser"),
@@ -32,10 +30,10 @@ COOKIE_BROWSERS = [
     ("firefox", "Firefox"),
     ("safari", "Safari"),
 ]
-PROBE_TIMEOUT = 90       # first cookie use can wait on a macOS Keychain prompt
+PROBE_TIMEOUT = 90       # the first cookie use can wait on a macOS Keychain prompt
 LOOKUP_RETRIES = 3
 BACKOFF_SECONDS = 6      # wait grows with each retry after a throttled lookup
-BLOCKED_AFTER = 6        # this many throttled lookups with zero successes => stop, we're blocked
+BLOCKED_AFTER = 6        # throttled lookups with no successes before stopping (blocked)
 THROTTLE_MARKERS = ("429", "Too Many Requests", "Sign in to confirm", "not a bot")
 
 
@@ -46,7 +44,7 @@ class Blocked(RuntimeError):
 # ---------------- FETCH ----------------
 
 def list_shorts(channel, cwd):
-    """Fast pass: ids + titles. View counts here are rounded, so they are not used."""
+    """Fast pass: ids and titles. View counts here are rounded and not used."""
     items = []
 
     def on_item(data):
@@ -69,12 +67,12 @@ def list_shorts(channel, cwd):
 
 
 def lookup(vid, cwd, browser=None, timeout=120, retries=None):
-    """Slow pass: exact view count + upload date for one video.
+    """Slow pass: exact view count and upload date for one video.
 
-    browser: if set, borrow that browser's YouTube cookies for this lookup.
+    browser: if set, use that browser's YouTube cookies for this lookup.
 
-    Returns (data, throttled). data is None if the video couldn't be fetched;
-    throttled says whether YouTube was blocking us (vs. the video being gone).
+    Returns (data, throttled). data is None if the video couldn't be fetched; throttled says
+    whether YouTube was blocking the request (as opposed to the video being gone).
     """
     throttled = False
     retries = retries or LOOKUP_RETRIES
@@ -96,16 +94,15 @@ def lookup(vid, cwd, browser=None, timeout=120, retries=None):
         if attempt < retries and throttled:
             time.sleep(BACKOFF_SECONDS * attempt)
         elif not throttled:
-            break  # video genuinely unavailable: retrying won't help
+            break  # video unavailable: retrying won't help
     return None, throttled
 
 
 def lookup_batch(vids, cwd, browser=None, on_found=None):
     """One yt-dlp process for many videos. Returns ({video_id: data}, throttled).
 
-    Videos that fail are simply absent from the dict; throttled says whether
-    YouTube's block markers showed up in the output. on_found(data) is called the moment
-    each video's data arrives, so callers can show live progress.
+    Failed videos are absent from the dict; throttled says whether YouTube's block markers
+    appeared in the output. on_found(data) is called as each video's data arrives.
     """
     cookie_args = ["--cookies-from-browser", browser] if browser else []
     cmd = ["yt-dlp", "--ignore-errors", "--no-warnings", *EXTRACTOR_ARGS, *NO_FORMATS_ARGS, *cookie_args,
@@ -118,7 +115,7 @@ def lookup_batch(vids, cwd, browser=None, on_found=None):
             if on_found:
                 on_found(data)
 
-    # a timeout still keeps everything that arrived before it
+    # on timeout, results received so far are kept
     _rc, other = stream_json(cmd, cwd, on_json, timeout=PROBE_TIMEOUT + 30 * len(vids))
     return found, any(m in line for line in other for m in THROTTLE_MARKERS)
 
@@ -132,7 +129,7 @@ def installed_cookie_browsers():
 
 
 def pick_cookie_browser(vid, cwd):
-    """Try each installed browser's cookies on one real lookup; return the first that works, else None."""
+    """Try each installed browser's cookies on one lookup; return the first that works, else None."""
     for browser in installed_cookie_browsers():
         data, _throttled = lookup(vid, cwd, browser=browser, timeout=PROBE_TIMEOUT, retries=1)
         if data and data.get("view_count") is not None:
@@ -158,8 +155,8 @@ def make_fetch(channel, base_dir):
         if not flat:
             raise RuntimeError("channel listing returned no shorts")
 
-        # Plain lookups first: borrowing a browser's cookies costs ~5s of CPU in every yt-dlp process, which
-        # is more than the lookups themselves. Cookies are only brought in below if YouTube blocks us.
+        # Plain lookups first: loading browser cookies costs ~5s of CPU per yt-dlp process, more than
+        # the lookups. Cookies are used only as a fallback if YouTube blocks plain lookups.
         browser = None
 
         ids = [f["id"] for f in flat]
@@ -174,12 +171,12 @@ def make_fetch(channel, base_dir):
         def note_found(data):
             with lock:
                 found[data["id"]] = data
-                report("Looking up videos", len(found), total)   # live: one tick per video
+                report("Looking up videos", len(found), total)   # progress tick per video
 
         def run_chunk(chunk, mode):
             with lock:
                 if not found and state["empty_throttled"] >= BLOCKED_CHUNKS:
-                    return  # clearly blocked: stop hammering
+                    return  # blocked: stop sending requests
             got, throttled = lookup_batch(chunk, base_dir, browser=mode, on_found=note_found)
             with lock:
                 found.update(got)
@@ -197,15 +194,15 @@ def make_fetch(channel, base_dir):
         run_pass(ids, browser)
         missing = [i for i in ids if i not in found]
         if missing and found and state["throttled"]:
-            time.sleep(BACKOFF_SECONDS)          # give YouTube a breather before retrying
+            time.sleep(BACKOFF_SECONDS)          # pause before retrying
         if missing and (found or not state["throttled"]):
-            run_pass(missing, browser)           # second chance, same method
+            run_pass(missing, browser)           # second pass, same method
             missing = [i for i in ids if i not in found]
         if missing and browser and (found or not state["throttled"]):
-            run_pass(missing, None)              # cookies didn't get them: plain method
+            run_pass(missing, None)              # cookies missed these: plain method
 
         if not found and state["throttled"]:
-            # Plain lookups are being blocked. Last resort: borrow a browser's cookies and try again.
+            # Plain lookups blocked. Fallback: use a browser's cookies.
             report("Checking browser cookies", None, None)
             browser = pick_cookie_browser(ids[0], base_dir)
             if browser:
@@ -235,7 +232,7 @@ def make_fetch(channel, base_dir):
                 videos.append({"id": f["id"], "timestamp": ts, "caption": title,
                                "views": views, "precise": True})
             else:
-                # Didn't come up: leave it out so it gets marked MISSING.
+                # not found: omitted so it is marked MISSING
                 failed.append(f["id"])
                 raw.append({"id": f["id"], "title": f.get("title", ""), "lookup_failed": True})
 
@@ -248,8 +245,8 @@ def make_fetch(channel, base_dir):
 
 def run(channel):
     base_dir = ch_lib.channel_dir(channel)
-    # legacy_precise=False: history written before exact lookups used rounded
-    # counts, so those entries are re-baselined once rather than faking growth.
+    # legacy_precise=False: history written before exact lookups holds rounded counts,
+    # so those entries are re-baselined once
     return run_platform(ch_lib.label(channel), base_dir, make_fetch(channel, base_dir),
                         legacy_precise=False)
 

@@ -1,8 +1,8 @@
-"""Registry of channels the tracker knows about (channels.json).
+"""Channel registry (channels.json).
 
 Each channel: {id, platform, handle, dir, [url], [channel_id], [rpm_cents]}.
-rpm_cents is revenue per 1,000 views in cents (e.g. 12 = $0.12 per 1,000 views); None = not set.
-`dir` is relative to this folder and holds that channel's history/CSV/meta.
+rpm_cents is revenue per 1,000 views in cents (12 = $0.12); None = not set.
+dir is relative to this folder and holds the channel's history and output files.
 """
 import re
 import subprocess
@@ -14,16 +14,16 @@ from trackerlib import load_json, save_json
 ROOT = Path(__file__).parent
 CHANNELS_FILE = ROOT / "channels.json"
 
-# The two original accounts keep their existing tt/ and yt/ folders.
+# Default channels, stored in the tt/ and yt/ folders.
 SEED = [
     {
         "id": "tiktok:togi..clips",
         "platform": "tiktok",
         "handle": "togi..clips",
         "dir": "tt",
-        # yt-dlp can't resolve this dotted handle; the secUid works via tiktokuser:
+        # yt-dlp can't resolve this handle by name; the secUid is passed as tiktokuser:<id>
         "channel_id": "MS4wLjABAAAAOVRauhiMaTukhg1p_t778GWLRhBEjKPZzAB__UYBUZDFz_eb9-dH7kumP-nGQ-Qb",
-        "rpm_cents": 12,   # was the old flat post-March rate; edit it in the picker
+        "rpm_cents": 12,   # default RPM (cents per 1,000 views)
     },
     {
         "id": "youtube:togiclips646",
@@ -41,13 +41,13 @@ PLATFORM_NAMES = {"tiktok": "TikTok", "youtube": "YouTube"}
 # ---------------- RPM / EARNINGS ----------------
 
 def get_rpm(ch):
-    """RPM in cents per 1,000 views, or None if it hasn't been set."""
+    """RPM in cents per 1,000 views, or None if not set."""
     v = ch.get("rpm_cents")
     return float(v) if isinstance(v, (int, float)) else None
 
 
 def parse_rpm(text):
-    """Parse what was typed in an RPM box. Blank -> None. Raises ValueError if invalid."""
+    """Parse an RPM string. Blank gives None; raises ValueError if invalid."""
     text = (text or "").strip().replace(",", "").replace("¢", "")
     if not text:
         return None
@@ -65,7 +65,7 @@ def earnings_dollars(views, rpm_cents):
 
 
 def get_since(data):
-    """The 'views since' date chosen in the picker, as a date, or None if off/invalid."""
+    """The 'views since' date as a date, or None if unset or invalid."""
     raw = data.get("since_date")
     try:
         return date.fromisoformat(raw) if raw else None
@@ -84,7 +84,7 @@ def load():
     if not data:
         data = {"channels": SEED, "last_selected": [c["id"] for c in SEED]}
         save_json(CHANNELS_FILE, data)
-    # One-time migration: the old "earnings" flag meant the tiered 12c rate; now each channel has its own RPM.
+    # Migration: the old "earnings" flag became a per-channel RPM.
     migrated = False
     for ch in data["channels"]:
         if "earnings" in ch:
@@ -115,7 +115,7 @@ def last_selected(data):
 
 
 def default_for(platform):
-    """First saved channel on a platform (used by the single-platform scripts)."""
+    """First saved channel on a platform."""
     return next(c for c in load()["channels"] if c["platform"] == platform)
 
 
@@ -132,7 +132,7 @@ def _slug(text):
 
 
 def parse_account(platform, raw):
-    """Turn what the user typed (handle, @handle, or profile URL) into a channel dict."""
+    """Turn a handle, @handle or profile URL into a channel dict."""
     raw = (raw or "").strip()
     if not raw:
         raise ValueError("Enter a handle or profile URL.")
@@ -167,7 +167,7 @@ def parse_account(platform, raw):
 
 
 def validate(ch):
-    """Quick yt-dlp probe. Returns (ok, error_message)."""
+    """Probe with yt-dlp. Returns (ok, error_message)."""
     if ch["platform"] == "tiktok":
         cmd = ["yt-dlp", "--impersonate", "Chrome-124", "--simulate", "--flat-playlist",
                "--playlist-items", "1", "--print", "%(id)s",
@@ -190,7 +190,7 @@ def validate(ch):
 
 
 def add(data, ch):
-    """Add channel if new; return the stored version (existing one wins)."""
+    """Add the channel if new. Returns the stored version (an existing entry wins)."""
     existing = by_id(data, ch["id"])
     if existing:
         return existing

@@ -1,8 +1,8 @@
-"""Shared logic for the TikTok / YouTube view trackers.
+"""Shared logic for the TikTok and YouTube trackers.
 
-Each platform script only has to supply a fetch() that returns a list of
-{"id", "timestamp", "caption", "views", "precise"} dicts. Everything else
-(history merge, delta math, guards, backups, CSV, run metadata) lives here.
+A platform script supplies fetch(), which returns a list of
+{"id", "timestamp", "caption", "views", "precise"} dicts. History merge, delta math, guards,
+backups and run metadata are handled here.
 """
 import json
 import re
@@ -15,8 +15,8 @@ from pathlib import Path
 
 import timing
 
-MIN_KEEP_RATIO = 0.5   # abort if a fetch returns < 50% of the known ACTIVE videos
-MIN_GUARD_VIDEOS = 10  # ...but only enforce that once we know at least this many
+MIN_KEEP_RATIO = 0.5   # abort if a fetch returns fewer than this fraction of the known ACTIVE videos
+MIN_GUARD_VIDEOS = 10  # ...only once at least this many videos are known
 BACKUPS_TO_KEEP = 10
 
 
@@ -26,16 +26,16 @@ PROGRESS_PREFIX = "@@PROGRESS "
 
 
 def report(stage, done=None, total=None):
-    """Tell whoever launched this process how far along it is. The launcher (run.py) picks these
-    lines up and shows them in the progress window; they are never shown as normal output."""
+    """Print a progress line for the launcher (run.py) to show in the progress window.
+    These lines are not shown as normal output."""
     print(PROGRESS_PREFIX + json.dumps({"stage": stage, "done": done, "total": total}), flush=True)
 
 
 def stream_json(cmd, cwd, on_json, timeout=None):
-    """Run a command and hand every JSON object it prints to on_json() as soon as it arrives
-    (instead of waiting for the whole run). stderr is merged in. Returns (returncode, other_lines),
-    where other_lines are the non-JSON lines (warnings/errors). If `timeout` passes, the process is
-    killed but everything it printed so far has already been delivered."""
+    """Run a command and pass each JSON object it prints to on_json() as it arrives. stderr is
+    merged in. Returns (returncode, other_lines), where other_lines are the non-JSON lines
+    (warnings, errors). If `timeout` passes the process is killed; everything printed before
+    then has been delivered."""
     proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     timer = threading.Timer(timeout, proc.kill) if timeout else None
     if timer:
@@ -59,7 +59,7 @@ def stream_json(cmd, cwd, on_json, timeout=None):
     return proc.returncode, other
 
 
-import history  # noqa: E402  (single source for everything time-based)
+import history  # noqa: E402
 
 
 class FetchError(Exception):
@@ -108,7 +108,7 @@ def save_json(path, data):
     path = Path(path)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(data, indent=2))
-    tmp.replace(path)  # atomic: a crash can't leave half a file
+    tmp.replace(path)  # atomic replace
 
 
 def backup_history(history_file):
@@ -141,9 +141,9 @@ def check_fetch(fetched, history):
 def apply_fetch(history, fetched, legacy_precise, stamp=None):
     """Merge fetched videos into history in place.
 
-    legacy_precise: whether history entries written before the "precise" flag
-    existed hold exact view counts. (YouTube's old flat-playlist counts were
-    rounded, so those entries are re-baselined instead of producing fake growth.)
+    legacy_precise: whether history entries written before the "precise" flag hold exact view
+    counts. Older YouTube flat-playlist counts were rounded, so those entries are re-baselined
+    instead of producing false growth.
     """
     stamp = stamp or now_iso()
     seen = set()
@@ -182,9 +182,9 @@ def apply_fetch(history, fetched, legacy_precise, stamp=None):
                 entry["views_delta"] = delta if delta >= 0 else None
                 entry["views"] = format_views(views)
             elif precise or not was_precise:
-                # Re-baseline: counts aren't comparable, so don't report growth.
+                # re-baseline: counts aren't comparable, so no growth is reported
                 entry["views"] = format_views(views)
-            # else: imprecise fallback for a precise entry -> keep old numbers
+            # imprecise count for a precise entry: keep the old numbers
             if precise:
                 entry["precise"] = True
             elif not was_precise:
@@ -197,7 +197,7 @@ def apply_fetch(history, fetched, legacy_precise, stamp=None):
         if entry.get("timestamp") is None and item.get("timestamp") is not None:
             entry["timestamp"] = item["timestamp"]
 
-    # Unseen videos -> MISSING (views untouched, delta cleared)
+    # unseen videos become MISSING (views kept, delta cleared)
     for vid, entry in history.items():
         if vid not in seen:
             entry["status"] = "MISSING"
@@ -211,8 +211,8 @@ def apply_fetch(history, fetched, legacy_precise, stamp=None):
 
 def video_rows(history_dict, entries):
     """Per-video table, oldest upload first: [number, caption, views, new views, status] per video.
-    'New views' and the NEW flag come from the history log, not from stored fields. Built on demand
-    from video_history.json + view_log.jsonl, so no separate file has to be kept in step with them."""
+    New views and the NEW flag come from the history log. Built from video_history.json and
+    view_log.jsonl on demand."""
     deltas = history.last_run_deltas(entries)
     new_ids = history.new_in_last_run(entries)
     ordered = sorted(history_dict.values(), key=lambda x: (x.get("timestamp") or 0))
@@ -246,12 +246,12 @@ def run_platform(label, base_dir, fetch_fn, legacy_precise):
     base_dir = Path(base_dir)
     state_file = base_dir / "video_history.json"
     state = load_json(state_file, {})
-    history.ensure_log(base_dir)   # make sure the state *before* this run is on record
+    history.ensure_log(base_dir)   # record the state before this run
 
     try:
         fetched = fetch_fn()
         check_fetch(fetched, state)
-    except Exception as e:  # noqa: BLE001 - any failure must leave data untouched
+    except Exception as e:  # noqa: BLE001 - any failure leaves data untouched
         write_meta(base_dir, ok=False, error=str(e))
         print(f"ERROR: {label} fetch failed: {e}")
         print(f"   {label} history was NOT modified.")
@@ -262,9 +262,9 @@ def run_platform(label, base_dir, fetch_fn, legacy_precise):
     apply_fetch(state, fetched, legacy_precise)
     save_json(state_file, state)
     write_meta(base_dir, ok=True, count=len(fetched))
-    history.record_run(base_dir, state)            # the one history: everything "since" derives from this
+    history.record_run(base_dir, state)            # the log is the source for all 'since' figures
     entries = history.load(base_dir)
-    timing.log_run(base_dir, len(fetched), time.monotonic() - started)   # only successful runs count
+    timing.log_run(base_dir, len(fetched), time.monotonic() - started)   # only successful runs are logged
 
     new = len(history.new_in_last_run(entries))
     print(f"OK: {label} updated: {len(fetched)} videos fetched, {new} new.")

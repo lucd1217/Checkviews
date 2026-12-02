@@ -11,9 +11,8 @@ import history
 def bring_to_front():
     """Activate this process at the macOS level.
 
-    Tk's lift()/-topmost only reorder windows inside the app; a Python process
-    started from Terminal is not the active app, so without this the dialog can
-    open hidden behind Terminal. Returns True if the app reports itself active.
+    Tk's lift()/-topmost only reorder windows within the app. A process started from Terminal is
+    not the active app, so the dialog could open behind it. Returns True if the app is active.
     """
     try:
         import ctypes
@@ -35,21 +34,21 @@ def bring_to_front():
         app = send(objc.objc_getClass(b"NSApplication"), b"sharedApplication")
         send(app, b"activateIgnoringOtherApps:", True, restype=None, argtypes=(ctypes.c_bool,))
         return bool(send(app, b"isActive", restype=ctypes.c_bool))
-    except Exception:  # never let focus handling break the dialog
+    except Exception:  # focus handling must not break the dialog
         return False
 
 
 class CalendarPicker(ttk.Frame):
-    """A month calendar. Days outside [min_date, max_date] are greyed out and can't be clicked.
+    """A month calendar. Days outside [min_date, max_date] are greyed out and not clickable.
 
-    min_date=None means no day is available (nothing recorded yet), so every day is greyed out.
+    min_date=None means no day is available, so every day is greyed out.
     """
     GREY = "#9a9a9f"
     SELECTED_BG = "#2f6df6"
 
     def __init__(self, parent, on_change=None):
         super().__init__(parent)
-        probe = tk.Label(self)                      # Tk can't reset a colour with "", so remember the theme's own
+        probe = tk.Label(self)                      # Tk can't reset a colour with "", so the theme's colour is saved
         self.NORMAL_FG, self.NORMAL_BG = probe.cget("fg"), probe.cget("bg")
         probe.destroy()
         self.min_date = None
@@ -91,8 +90,8 @@ class CalendarPicker(ttk.Frame):
         return self.min_date is not None and self.min_date <= d <= self.max_date
 
     def set_range(self, min_date, default=None):
-        """Update the first selectable day. Keeps the selection if it is still valid, else moves it
-        to the closest valid day (or None if no day is available)."""
+        """Update the first selectable day. Keeps the selection if still valid, otherwise moves it
+        to the closest valid day (None if no day is available)."""
         self.min_date = min_date
         if min_date is None:
             self.selected = None
@@ -161,16 +160,15 @@ class CalendarPicker(ttk.Frame):
 def pick_channels(data, resolve_new):
     """Show the dialog. Returns a list of channel dicts, or None if cancelled.
 
-    Every saved channel is a checkbox (last run's selection pre-ticked) with an RPM
-    box beside it (cents per 1,000 views, saved on OK). A date picker chooses the day
-    to count "views gained since" from. New accounts can be added in place and show
-    up ticked.
+    Each saved channel has a checkbox (the last selection is pre-ticked) and an RPM box
+    (cents per 1,000 views, saved on OK). A date picker sets the day to count "views gained
+    since" from. New accounts can be added in place and appear ticked.
 
-    resolve_new(platform, raw) -> (channel_dict | None, error_message)
-    validates and registers a new account.
+    resolve_new(platform, raw) -> (channel_dict | None, error_message) validates and
+    registers a new account.
     """
     if tk.TkVersion < 8.6:
-        # Apple's bundled Tk 8.5 can hang without ever drawing a window.
+        # Apple's bundled Tk 8.5 can hang without drawing a window.
         raise RuntimeError(f"Tk {tk.TkVersion} is too old (need 8.6+); run with python.org/Homebrew Python")
 
     chans = data["channels"]
@@ -205,7 +203,7 @@ def pick_channels(data, resolve_new):
 
     def on_tick(*_):
         update_go()
-        refresh_range()      # which dates have data depends on which channels are ticked
+        refresh_range()      # available dates depend on the ticked channels
 
     def add_checkbox(c, checked):
         var = tk.BooleanVar(value=checked)
@@ -232,7 +230,7 @@ def pick_channels(data, resolve_new):
                command=lambda: [v.set(False) for v in vars_by_id.values()]).grid(row=0, column=1, padx=(6, 0))
 
 
-    # --- "views gained since" date picker (days with no history before them are greyed out) ---
+    # --- 'views gained since' date picker (days with no earlier history are greyed out) ---
     saved_since = ch_lib.get_since(data)
     since_on = tk.BooleanVar(value=saved_since is not None)
     since_frame = ttk.Frame(quick)
@@ -240,13 +238,13 @@ def pick_channels(data, resolve_new):
     picker = CalendarPicker(since_frame)
     picker.selected = saved_since
 
-    first_day = {}   # channel id -> first date that has a record before it (None = no history yet)
+    first_day = {}   # channel id -> first date with a record before it (None = no history)
 
     def first_valid_day(c):
         folder = ch_lib.ROOT / c["dir"]
         history.ensure_log(folder)
         entries = history.load(folder)
-        # a date is usable only if some record exists at or before its start, so the day *after* the first record
+        # earliest usable day: the day after the first record (a record must exist at or before a day's start)
         return entries[0]["at"].astimezone().date() + timedelta(days=1) if entries else None
 
     def refresh_range(*_):
@@ -329,10 +327,10 @@ def pick_channels(data, resolve_new):
         return parsed
 
     def submit(*_):
-        # A half-typed account in the box counts as "add it too".
+        # text left in the add-account box is added too
         if account_var.get().strip():
             add_account()
-            if account_var.get().strip():  # lookup failed, stay open
+            if account_var.get().strip():  # lookup failed: stay open
                 return
         picked = [c for c in chans if c["id"] in vars_by_id and vars_by_id[c["id"]].get()]
         if not picked:
@@ -348,8 +346,8 @@ def pick_channels(data, resolve_new):
                 return
         rpms = read_rpms()
         if rpms is None:
-            return                      # invalid RPM: stay open so it can be fixed
-        for c in chans:                 # saved by run.py right after (these are the registry's own dicts)
+            return                      # invalid RPM: stay open
+        for c in chans:                 # saved by run.py right after (the registry's own dicts)
             if c["id"] in rpms:
                 c["rpm_cents"] = rpms[c["id"]]
         data["since_date"] = chosen_since.isoformat() if chosen_since else None
@@ -361,7 +359,7 @@ def pick_channels(data, resolve_new):
     account_entry.bind("<Return>", add_account)
     root.bind("<Escape>", lambda _e: root.destroy())
 
-    # Come to the front even when launched from a Terminal .command
+    # bring to front when launched from a .command
     root.update_idletasks()
     w, h = root.winfo_reqwidth(), root.winfo_reqheight()
     root.geometry(f"+{(root.winfo_screenwidth() - w) // 2}+{(root.winfo_screenheight() - h) // 3}")
@@ -369,7 +367,7 @@ def pick_channels(data, resolve_new):
     root.attributes("-topmost", True)
     root.after(300, lambda: root.attributes("-topmost", False))
     root.focus_force()
-    root.after(50, bring_to_front)    # once the window is mapped...
-    root.after(500, bring_to_front)   # ...and again in case the first was too early
+    root.after(50, bring_to_front)    # after the window is mapped
+    root.after(500, bring_to_front)   # again in case the first call was too early
     root.mainloop()
     return result["value"]
