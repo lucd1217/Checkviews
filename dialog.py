@@ -264,6 +264,10 @@ def pick_channels(data, resolve_new):
     refresh_range()
     toggle_since()
 
+    graphs_var = tk.BooleanVar(value=bool(data.get("show_graphs")))
+    ttk.Checkbutton(quick, text="Open graphs in the browser with the sheet", variable=graphs_var).grid(
+        row=2, column=0, columnspan=2, sticky="w", pady=(10, 0))
+
     ttk.Separator(frame).grid(row=4, column=0, columnspan=2, sticky="ew", pady=14)
 
     # --- add a new account ---
@@ -351,6 +355,7 @@ def pick_channels(data, resolve_new):
             if c["id"] in rpms:
                 c["rpm_cents"] = rpms[c["id"]]
         data["since_date"] = chosen_since.isoformat() if chosen_since else None
+        data["show_graphs"] = graphs_var.get()
         result["value"] = picked
         root.destroy()
 

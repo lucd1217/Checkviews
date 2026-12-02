@@ -55,6 +55,23 @@ def choose(data, use_last):
         return ch_lib.last_selected(data), False
 
 
+def open_in_new_window(path):
+    """Open a local file in a new browser window (first installed browser), else the default app."""
+    url = Path(path).resolve().as_uri()
+    apps = [("Google Chrome", ["--new-window"]), ("Brave Browser", ["--new-window"]),
+            ("Microsoft Edge", ["--new-window"]), ("Firefox", ["-new-window"])]
+    for app, flag in apps:
+        if any((Path(root) / f"{app}.app").exists() for root in ("/Applications", str(Path.home() / "Applications"))):
+            subprocess.Popen(["open", "-na", app, "--args", *flag, url])
+            return
+    if Path("/Applications/Safari.app").exists():
+        script = f'tell application "Safari" to make new document with properties {{URL:"{url}"}}\n' \
+                 'tell application "Safari" to activate'
+        subprocess.Popen(["osascript", "-e", script])
+        return
+    subprocess.Popen(["open", str(path)])
+
+
 def run_one(ch):
     """Update one channel in this process (used by --only child processes)."""
     module = __import__(RUNNERS[ch["platform"]])
@@ -137,6 +154,8 @@ def main():
     data["last_selected"] = [c["id"] for c in selected]
     ch_lib.save(data)
 
+    graph_file = [None]   # set by work() when graphs were built
+
     def work(post=None):
         """Update every selected channel, then build the sheet. Runs in a background thread when the
         progress window is shown."""
@@ -146,6 +165,14 @@ def main():
             post("__all__", {"stage": "Building the sheet…"})
         print("\nAggregating total views...")
         total_views.main(selected)
+        if data.get("show_graphs"):
+            if post:
+                post("__all__", {"stage": "Building the graphs…"})
+            try:
+                import graphs
+                graph_file[0] = graphs.build(selected)
+            except Exception as e:  # noqa: BLE001 - graphs are optional
+                print(f"(Graphs not built: {e})")
         return failed
 
     window = None
@@ -156,6 +183,8 @@ def main():
         except Exception as e:  # noqa: BLE001 - the window is optional
             print(f"(No progress window: {e})")
     failures = window.run(work) if window else work()
+    if graph_file[0]:
+        open_in_new_window(graph_file[0])
     return 1 if failures else 0
 
 

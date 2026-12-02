@@ -26,6 +26,8 @@ progress window shows each channel's progress and an estimate of the time left.
 - `total_views.csv`: every selected channel side by side, with totals, growth and earnings.
 - `<channel folder>/dashboard.csv`: the same for one channel, plus its per-video table.
 - `<channel folder>/history.csv`: total views after every run.
+- `graphs.html`: charts for the selected channels (growth, top videos, growth curves, views against age,
+  posting cadence, heatmap, run times). Built only when "Open graphs in the browser" is ticked in the picker.
 
 ## How it works
 
@@ -60,6 +62,7 @@ git-ignored.
 | `tt/ttviews.py`, `yt/ytviews.py` | Platform-specific fetching |
 | `history.py` | Everything time-based, derived from the log |
 | `total_views.py` | Builds the dashboards and the combined sheet |
+| `graphs.py` | Builds `graphs.html` (inline SVG charts, no libraries) |
 | `timing.py` | Run timing and the time-left estimate |
 | `dialog.py`, `progress.py` | The picker and progress windows |
 
